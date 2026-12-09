@@ -9,6 +9,8 @@
 #include <stackchan/stackchan.h>
 #include <stackchan/modes/state_manager.h>
 #include <hal/board/hal_bridge.h>
+#include <hal/board/stackchan_display.h>
+#include <board.h>
 #include <apps/common/common.h>
 
 using namespace stackchan;
@@ -259,5 +261,33 @@ void Hal::xiaozhi_mcp_init()
                            mclog::tagInfo(_tag, "stop_reminder: id={}", id);
                            tools::stop_reminder(id);
                            return true;
+                       });
+
+    mclog::tagInfo(_tag, "add robot.set_avatar_skin tool");
+    mcp_server.AddTool(
+        "self.robot.set_avatar_skin",
+        "Switch the robot's facial expression skin at runtime and persist across reboots. "
+        "Valid skins: rocky (default desk-robot style), bean, blocky, visor, or default (original StackChan).",
+        PropertyList({Property("skin", kPropertyTypeString, std::string("rocky"))}),
+        [this](const PropertyList& properties) -> ReturnValue {
+            std::string skin = properties["skin"].value<std::string>();
+            auto* display    = static_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
+            if (!display) {
+                mclog::tagWarn(_tag, "set_avatar_skin: display unavailable");
+                return false;
+            }
+            mclog::tagInfo(_tag, "set_avatar_skin: {}", skin);
+            return display->SetAvatarSkin(skin.c_str(), true);
+        });
+
+    mclog::tagInfo(_tag, "add robot.get_avatar_skin tool");
+    mcp_server.AddTool("self.robot.get_avatar_skin",
+                       "Return the active facial expression skin name (rocky, bean, blocky, visor, or default).",
+                       std::vector<Property>{}, [this](const PropertyList& properties) -> ReturnValue {
+                           auto* display = static_cast<StackChanAvatarDisplay*>(Board::GetInstance().GetDisplay());
+                           if (!display) {
+                               return std::string("unknown");
+                           }
+                           return display->GetAvatarSkin();
                        });
 }

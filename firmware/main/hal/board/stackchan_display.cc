@@ -18,6 +18,7 @@
 #include <stackchan/face/face_detector.h>
 #include <stackchan/sound_localizer.h>
 #include <stackchan/avatar/decorators/decorators.h>
+#include <stackchan/avatar/skins/desk_robot/desk_robot.h>
 #include <stackchan/modes/state_manager.h>
 #include "application.h"
 #include <assets/lang_config.h>
@@ -293,15 +294,39 @@ void StackChanAvatarDisplay::SetupUI()
 
     ESP_LOGI(TAG, "Creating Stack-chan Avatar...");
 
-    auto avatar = std::make_unique<DefaultAvatar>();
-    avatar->init(lv_screen_active());
-    avatar->getPanel()->onClick().connect([]() {
-        if (hal_bridge::is_xiaozhi_ready()) {
-            hal_bridge::toggle_xiaozhi_chat_state();
-        }
-    });
+    {
+        Settings settings("display", false);
+        avatar_skin_ = settings.GetString("avatar_skin", "rocky");
+    }
 
-    stackchan.attachAvatar(std::move(avatar));
+    auto attach_skin_locked = [this, &stackchan](const std::string& skin) {
+        if (skin == "default") {
+            auto avatar = std::make_unique<DefaultAvatar>();
+            avatar->init(lv_screen_active());
+            avatar->getPanel()->onClick().connect([]() {
+                if (hal_bridge::is_xiaozhi_ready()) {
+                    hal_bridge::toggle_xiaozhi_chat_state();
+                }
+            });
+            stackchan.attachAvatar(std::move(avatar));
+        } else {
+            auto avatar = std::make_unique<DeskRobotAvatar>();
+            avatar->init(lv_screen_active(), skin.c_str());
+            avatar->getPanel()->onClick().connect([]() {
+                if (hal_bridge::is_xiaozhi_ready()) {
+                    hal_bridge::toggle_xiaozhi_chat_state();
+                }
+            });
+            stackchan.attachAvatar(std::move(avatar));
+        }
+    };
+
+    if (avatar_skin_ != "default" && avatar_skin_ != "rocky" && avatar_skin_ != "bean" &&
+        avatar_skin_ != "blocky" && avatar_skin_ != "visor") {
+        avatar_skin_ = "rocky";
+    }
+    attach_skin_locked(avatar_skin_);
+    ESP_LOGI(TAG, "Active avatar skin: %s", avatar_skin_.c_str());
     stackchan.addModifier(std::make_unique<BreathModifier>());
     blink_modifier_id_ = stackchan.addModifier(std::make_unique<BlinkModifier>());
     stackchan.addModifier(std::make_unique<HeadPetModifier>());
@@ -347,6 +372,73 @@ void StackChanAvatarDisplay::LvglLock()
 void StackChanAvatarDisplay::LvglUnlock()
 {
     Unlock();
+}
+
+bool StackChanAvatarDisplay::SetAvatarSkin(const char* skin, bool persist)
+{
+    if (!skin || !skin[0]) {
+        return false;
+    }
+
+    std::string target;
+    if (strcasecmp(skin, "default") == 0) {
+        target = "default";
+    } else if (strcasecmp(skin, "rocky") == 0) {
+        target = "rocky";
+    } else if (strcasecmp(skin, "bean") == 0) {
+        target = "bean";
+    } else if (strcasecmp(skin, "blocky") == 0) {
+        target = "blocky";
+    } else if (strcasecmp(skin, "visor") == 0) {
+        target = "visor";
+    } else {
+        ESP_LOGW(TAG, "SetAvatarSkin: unknown skin '%s'", skin);
+        return false;
+    }
+
+    auto& stackchan = GetStackChan();
+    DisplayLockGuard lock(this);
+
+    const Emotion prev_emotion = stackchan.hasAvatar() ? stackchan.avatar().getEmotion() : Emotion::Neutral;
+
+    if (target == "default") {
+        auto avatar = std::make_unique<DefaultAvatar>();
+        avatar->init(lv_screen_active());
+        avatar->getPanel()->onClick().connect([]() {
+            if (hal_bridge::is_xiaozhi_ready()) {
+                hal_bridge::toggle_xiaozhi_chat_state();
+            }
+        });
+        stackchan.attachAvatar(std::move(avatar));
+    } else {
+        auto avatar = std::make_unique<DeskRobotAvatar>();
+        avatar->init(lv_screen_active(), target.c_str());
+        avatar->getPanel()->onClick().connect([]() {
+            if (hal_bridge::is_xiaozhi_ready()) {
+                hal_bridge::toggle_xiaozhi_chat_state();
+            }
+        });
+        stackchan.attachAvatar(std::move(avatar));
+    }
+
+    avatar_skin_ = target;
+    stackchan.avatar().setEmotion(prev_emotion);
+
+    if (preview_image_) {
+        lv_obj_move_foreground(preview_image_);
+    }
+
+    if (auto* blink_modifier = static_cast<BlinkModifier*>(stackchan.getModifier(blink_modifier_id_))) {
+        blink_modifier->resyncEyeWeights();
+    }
+
+    if (persist) {
+        Settings settings("display", true);
+        settings.SetString("avatar_skin", avatar_skin_);
+    }
+
+    ESP_LOGI(TAG, "Switched avatar skin to: %s (persist=%d)", avatar_skin_.c_str(), persist ? 1 : 0);
+    return true;
 }
 
 // Listening indicator at right-ring index 11 (bottom of right ring).
@@ -395,21 +487,26 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
 
     auto& avatar = stackchan.avatar();
 
+    // Let DeskRobotAvatar (or any skin supporting extended emotion names)
+    // handle all 12 emotions directly; still run Dotty's sleepy/thinking/loving
+    // side-effects below.
+    const bool handled_by_skin = avatar.setEmotionByName(emotion);
+
     // Map emotion string to stackchan::Emotion
     if (strcmp(emotion, "neutral") == 0) {
-        avatar.setEmotion(Emotion::Neutral);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Neutral);
     } else if (strcmp(emotion, "happy") == 0) {
-        avatar.setEmotion(Emotion::Happy);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Happy);
     } else if (strcmp(emotion, "laughing") == 0) {
-        avatar.setEmotion(Emotion::Happy);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Happy);
     } else if (strcmp(emotion, "angry") == 0) {
-        avatar.setEmotion(Emotion::Angry);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Angry);
     } else if (strcmp(emotion, "sad") == 0) {
-        avatar.setEmotion(Emotion::Sad);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Sad);
     } else if (strcmp(emotion, "crying") == 0) {
-        avatar.setEmotion(Emotion::Sad);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Sad);
     } else if (strcmp(emotion, "sleepy") == 0) {
-        avatar.setEmotion(Emotion::Sleepy);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Sleepy);
         avatar.setSpeech("Zzz…");
         is_sleeping_ = true;
         // avatar.mouth().setWeight(10);
@@ -441,7 +538,7 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
             speaking_modifier_id_ = -1;
         }
 
-        avatar.setEmotion(Emotion::Doubt);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Doubt);
 
         if (thinking_modifier_id_ < 0) {
             thinking_modifier_id_ = stackchan.addModifier(std::make_unique<ThinkingModifier>());
@@ -451,18 +548,20 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
         // — keep the listening pixel lit so the turn-taking signal stays
         // honest. The thinking emotion lives on the face only.
     } else if (strcmp(emotion, "doubtful") == 0) {
-        avatar.setEmotion(Emotion::Doubt);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Doubt);
     } else if (strcmp(emotion, "surprised") == 0) {
-        avatar.setEmotion(Emotion::Surprise);
+        if (!handled_by_skin) avatar.setEmotion(Emotion::Surprise);
     } else if (strcmp(emotion, "loving") == 0) {
-        avatar.setEmotion(Emotion::Love);
-        // Eye delta for Love is subtle (soft squint); the recognisable hearts
-        // are this decorator overlay. Same pattern as the touch-pet flow in
-        // head_pet.h. 4 s lifetime, 500 ms heart-spawn cadence.
-        avatar.removeDecorator(love_decorator_id_);
-        love_decorator_id_ = avatar.addDecorator(
-            std::make_unique<HeartDecorator>(lv_screen_active(), 4000, 500));
-    } else {
+        if (!handled_by_skin) {
+            avatar.setEmotion(Emotion::Love);
+            // Eye delta for Love is subtle (soft squint); the recognisable hearts
+            // are this decorator overlay. Same pattern as the touch-pet flow in
+            // head_pet.h. 4 s lifetime, 500 ms heart-spawn cadence.
+            avatar.removeDecorator(love_decorator_id_);
+            love_decorator_id_ = avatar.addDecorator(
+                std::make_unique<HeartDecorator>(lv_screen_active(), 4000, 500));
+        }
+    } else if (!handled_by_skin) {
         // Unrecognised emotion — log loudly so future emoji additions
         // surface. The state arc on the left ring is owned by StateManager;
         // we don't paint a fallback LED from here.

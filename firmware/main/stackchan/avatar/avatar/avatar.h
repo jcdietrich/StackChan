@@ -16,6 +16,8 @@ namespace stackchan::avatar {
  */
 class Avatar {
 public:
+    virtual ~Avatar() = default;
+
     /**
      * @brief Update avatar, trigger all elements, decorators and modifiers to update
      *
@@ -54,6 +56,15 @@ public:
             // Set for all decorators
             decorator->setEmotion(emotion);
         });
+    }
+
+    /**
+     * @brief Optional skin-specific emotion lookup by wire name (e.g. "curious",
+     * "skeptical", "excited", "confused"). Returns false if unhandled.
+     */
+    virtual bool setEmotionByName(const char* /*name*/)
+    {
+        return false;
     }
 
     Emotion getEmotion() const

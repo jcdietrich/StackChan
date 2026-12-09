@@ -9,6 +9,7 @@
 #include <esp_lcd_panel_ops.h>
 #include <esp_timer.h>
 #include <memory>
+#include <string>
 
 class StackChanAvatarDisplay : public LvglDisplay {
 private:
@@ -35,6 +36,7 @@ private:
     lv_obj_t* preview_image_                         = nullptr;
     esp_timer_handle_t preview_timer_                = nullptr;
     std::unique_ptr<LvglImage> preview_image_cached_ = nullptr;
+    std::string avatar_skin_                         = "rocky";
 
 protected:
     virtual bool Lock(int timeout_ms = 0) override;
@@ -61,4 +63,9 @@ public:
     void LvglLock();
     void LvglUnlock();
     lv_disp_t* GetLvglDisplay();
+
+    // Runtime skin swap ("rocky" | "bean" | "blocky" | "visor" | "default").
+    // Persists to NVS display/avatar_skin when persist is true.
+    bool SetAvatarSkin(const char* skin, bool persist = true);
+    const std::string& GetAvatarSkin() const { return avatar_skin_; }
 };
