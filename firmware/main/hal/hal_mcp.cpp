@@ -7,7 +7,9 @@
 #include <mooncake_log.h>
 #include <mcp_server.h>
 #include <stackchan/stackchan.h>
+#include <stackchan/modifiers/body_language.h>
 #include <stackchan/modes/state_manager.h>
+#include <settings.h>
 #include <hal/board/hal_bridge.h>
 #include <hal/board/stackchan_display.h>
 #include <board.h>
@@ -289,5 +291,28 @@ void Hal::xiaozhi_mcp_init()
                                return std::string("unknown");
                            }
                            return display->GetAvatarSkin();
+                       });
+
+    mclog::tagInfo(_tag, "add robot.set_body_language tool");
+    mcp_server.AddTool("self.robot.set_body_language",
+                       "Enable or disable expressive emotion-keyed head gestures, postures, ponder glances, and "
+                       "talking sway (persisted across reboots).",
+                       PropertyList({Property("enabled", kPropertyTypeBoolean, true)}),
+                       [this](const PropertyList& properties) -> ReturnValue {
+                           bool enabled = properties["enabled"].value<bool>();
+                           auto* body   = static_cast<BodyLanguageModifier*>(
+                               GetStackChan().getModifierByName(BodyLanguageModifier::kName));
+                           if (!body) {
+                               mclog::tagWarn(_tag, "set_body_language: BodyLanguageModifier not found");
+                               return false;
+                           }
+                           {
+                               LvglLockGuard lock;
+                               body->setEnabled(enabled);
+                           }
+                           Settings settings("display", true);
+                           settings.SetBool("body_language", enabled);
+                           mclog::tagInfo(_tag, "set_body_language: enabled={}", enabled);
+                           return true;
                        });
 }

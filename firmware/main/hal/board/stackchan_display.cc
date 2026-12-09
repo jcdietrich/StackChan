@@ -19,6 +19,7 @@
 #include <stackchan/sound_localizer.h>
 #include <stackchan/avatar/decorators/decorators.h>
 #include <stackchan/avatar/skins/desk_robot/desk_robot.h>
+#include <stackchan/modifiers/body_language.h>
 #include <stackchan/modes/state_manager.h>
 #include "application.h"
 #include <assets/lang_config.h>
@@ -331,6 +332,14 @@ void StackChanAvatarDisplay::SetupUI()
     blink_modifier_id_ = stackchan.addModifier(std::make_unique<BlinkModifier>());
     stackchan.addModifier(std::make_unique<HeadPetModifier>());
     stackchan.addModifier(std::make_unique<ImuEventModifier>());
+    {
+        Settings settings("display", false);
+        const bool body_lang_on = settings.GetBool("body_language", true);
+        auto body_mod           = std::make_unique<BodyLanguageModifier>();
+        body_mod->setEnabled(body_lang_on);
+        stackchan.addModifier(std::move(body_mod));
+        ESP_LOGI(TAG, "BodyLanguageModifier enabled=%d", body_lang_on ? 1 : 0);
+    }
     // High-level state supervisor — owns the state pip (left ring 0) and
     // toggle pips (right ring 8/9). Lives across all chat states. Phases 5-8
     // wire behavioural side-effects (sleep / security / story_time / ambient).
@@ -507,6 +516,10 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
         if (!handled_by_skin) avatar.setEmotion(Emotion::Sad);
     } else if (strcmp(emotion, "sleepy") == 0) {
         if (!handled_by_skin) avatar.setEmotion(Emotion::Sleepy);
+        if (auto* body = static_cast<BodyLanguageModifier*>(
+                stackchan.getModifierByName(BodyLanguageModifier::kName))) {
+            body->stop();
+        }
         avatar.setSpeech("Zzz…");
         is_sleeping_ = true;
         // avatar.mouth().setWeight(10);
@@ -540,7 +553,11 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
 
         if (!handled_by_skin) avatar.setEmotion(Emotion::Doubt);
 
-        if (thinking_modifier_id_ < 0) {
+        auto* body = static_cast<BodyLanguageModifier*>(
+            stackchan.getModifierByName(BodyLanguageModifier::kName));
+        if (body && body->isEnabled()) {
+            body->ponder();
+        } else if (thinking_modifier_id_ < 0) {
             thinking_modifier_id_ = stackchan.addModifier(std::make_unique<ThinkingModifier>());
         }
 
@@ -573,6 +590,15 @@ void StackChanAvatarDisplay::SetEmotion(const char* emotion)
     auto blink_modifier = static_cast<BlinkModifier*>(stackchan.getModifier(blink_modifier_id_));
     if (blink_modifier) {
         blink_modifier->resyncEyeWeights();
+    }
+
+    // Forward non-sleep/non-thinking emotions to BodyLanguageModifier so
+    // gestures & posture match the active expression when speaking.
+    if (strcmp(emotion, "sleepy") != 0 && strcmp(emotion, "thinking") != 0) {
+        if (auto* body = static_cast<BodyLanguageModifier*>(
+                stackchan.getModifierByName(BodyLanguageModifier::kName))) {
+            body->feelByName(emotion);
+        }
     }
 }
 
@@ -740,6 +766,10 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
             avatar.mouth().setWeight(0);
             thinking_modifier_id_ = -1;
         }
+        if (auto* body = static_cast<BodyLanguageModifier*>(
+                stackchan.getModifierByName(BodyLanguageModifier::kName))) {
+            body->quiet();
+        }
 
         thinking_led_pending_ = false;
         set_listening_pixel(true);
@@ -776,6 +806,10 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
             avatar.mouth().setWeight(0);
             thinking_modifier_id_ = -1;
         }
+        if (auto* body = static_cast<BodyLanguageModifier*>(
+                stackchan.getModifierByName(BodyLanguageModifier::kName))) {
+            body->quiet();
+        }
 
         set_listening_pixel(false);
 
@@ -807,8 +841,16 @@ void StackChanAvatarDisplay::SetStatus(const char* status)
             thinking_modifier_id_ = -1;
         }
 
+        auto* body = static_cast<BodyLanguageModifier*>(
+            stackchan.getModifierByName(BodyLanguageModifier::kName));
+        const bool body_owns_motion = (body && body->isEnabled());
+
         if (speaking_modifier_id_ < 0) {
-            speaking_modifier_id_ = stackchan.addModifier(std::make_unique<SpeakingModifier>());
+            speaking_modifier_id_ = stackchan.addModifier(
+                std::make_unique<SpeakingModifier>(0, 180, !body_owns_motion));
+        }
+        if (body_owns_motion) {
+            body->speaking();
         }
 
         esp_timer_stop(bubble_clear_timer_);
